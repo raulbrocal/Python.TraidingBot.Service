@@ -9,7 +9,7 @@ class BaseService(ABC):
         self.logger = logging.getLogger(self.__class__.__name__)
 
     @abstractmethod
-    async def process_message(self, message: str):
+    async def process_message(self, message: str, is_edit: bool = False, *, message_id=None, edited_at=None):
         """
         Punto de entrada principal. 
         Cada servicio hijo DEBE implementar su propia lógica de procesamiento.

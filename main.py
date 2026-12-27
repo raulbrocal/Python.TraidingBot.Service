@@ -6,8 +6,9 @@ import asyncio
 from dotenv import load_dotenv
 from telethon import TelegramClient, events
 from executor import MT5Executor
-from mapper import PrimeGoldMapper, LoganGoldMapper
-from services.prime_gold_service import PrimeGoldService
+from database.journal import Journal, DEFAULT_DB
+from services.persistent_logan import PersistentLogan
+from mapper import LoganGoldMapper
 from services.logan_gold_service import LoganGoldService, MILESTONE
 
 logging.basicConfig(
@@ -31,7 +32,6 @@ MT5_ACCOUNT = os.getenv("MT5_ACCOUNT")
 MT5_PASSWORD = os.getenv("MT5_PASSWORD")
 MT5_SERVER = os.getenv("MT5_SERVER")
 
-PRIME_GOLD_ID = os.getenv("PRIME_GOLD_CHANNEL_ID")
 LOGAN_GOLD_ID = os.getenv("LOGAN_GOLD_CHANNEL_ID")
 
 # A dónde se mandan los avisos de ERROR/CRITICAL por Telegram. "me" = tus
@@ -39,28 +39,24 @@ LOGAN_GOLD_ID = os.getenv("LOGAN_GOLD_CHANNEL_ID")
 # canal privado dedicado a avisos, pon aquí su chat_id en el .env.
 ALERT_CHAT_ID = os.getenv("ALERT_CHAT_ID", "me")
 
-if not all([API_ID, API_HASH, MT5_ACCOUNT, MT5_PASSWORD, MT5_SERVER, PRIME_GOLD_ID, LOGAN_GOLD_ID]):
+if not all([API_ID, API_HASH, MT5_ACCOUNT, MT5_PASSWORD, MT5_SERVER, LOGAN_GOLD_ID]):
     logger.critical("❌ Faltan configurar variables críticas en el archivo .env. Abortando inicio.")
     exit(1)
 
 # Conversión de tipos para IDs
 API_ID = int(API_ID)
-PRIME_GOLD_ID = int(PRIME_GOLD_ID)
 LOGAN_GOLD_ID = int(LOGAN_GOLD_ID)
 
 
 # --- INICIALIZACIÓN DE COMPONENTES ---
 
-# 1. Instanciamos el executor genérico y los mappers
+# 1. Instanciamos el executor genérico y el mapper de Logan
 executor = MT5Executor(MT5_ACCOUNT, MT5_PASSWORD, MT5_SERVER)
-prime_mapper = PrimeGoldMapper()
 logan_mapper = LoganGoldMapper()
 
 # 2. Registramos los servicios emparejando el ID del canal con su Servicio correspondiente
-services_registry = {
-    PRIME_GOLD_ID: PrimeGoldService(PRIME_GOLD_ID, prime_mapper, executor),
-    LOGAN_GOLD_ID: LoganGoldService(LOGAN_GOLD_ID, logan_mapper, executor)
-}
+logan_strategy = LoganGoldService(LOGAN_GOLD_ID, logan_mapper, executor)
+services_registry = {LOGAN_GOLD_ID: None}
 
 # 3. Inicializamos el cliente de Telegram
 client = TelegramClient('trading_bot_session', API_ID, API_HASH)
@@ -72,7 +68,7 @@ class TelegramAlertHandler(logging.Handler):
     """
     Handler de logging adicional: cualquier log de nivel ERROR o superior
     (en CUALQUIER logger del proyecto, no solo MainOrchestrator -- incluye
-    LoganGoldService, PrimeGoldService, etc.) se manda también por Telegram,
+    LoganGoldService, etc.) se manda también por Telegram,
     además de quedar en bot.log como siempre. Así te enteras al momento desde
     el móvil de un "SLIPPAGE CRÍTICO", un "SL SOSPECHOSO" o un fallo de
     conexión, sin tener que ir a mirar el log a mano.
@@ -133,7 +129,10 @@ async def delegate_to_service(event, is_edit: bool):
     
     try:
         # Inyectamos is_edit para que el servicio sepa cómo actuar
-        await service.process_message(message_text, is_edit=is_edit)
+        await service.process_message(
+            message_text, is_edit=is_edit, message_id=event.message.id,
+            edited_at=event.message.edit_date if is_edit else None,
+        )
     except Exception as e:
         logger.error(f"❌ Error grave procesando {'edición' if is_edit else 'señal'} en {service.__class__.__name__}: {e}", exc_info=True)
 
@@ -184,17 +183,25 @@ async def main():
     logger.info("🚀 Iniciando Sistema de Trading Algorítmico...")
 
     await connect_mt5_with_retry()
-    await start_telegram_with_retry()
-
-    # Aviso de arranque -- si esto llega a tus Mensajes Guardados, sabes que
-    # el bot se levantó bien tras el corte de luz (o el reinicio que sea).
+    journal = Journal(DEFAULT_DB, MT5_SERVER, MT5_ACCOUNT, LOGAN_GOLD_ID, logan_strategy.magic_number)
     try:
-        await client.send_message(ALERT_CHAT_ID, "✅ Bot de trading iniciado y escuchando canales.")
-    except Exception:
-        pass
+        service = PersistentLogan(logan_strategy, journal)
+        service.reconcile(startup=True)
+        services_registry[LOGAN_GOLD_ID] = service
+        await start_telegram_with_retry()
 
-    # Mantener el loop de Telethon vivo de forma asíncrona
-    await client.run_until_disconnected()
+        # Aviso de arranque -- si esto llega a tus Mensajes Guardados, sabes que
+        # el bot se levantó bien tras el corte de luz (o el reinicio que sea).
+        try:
+            await client.send_message(ALERT_CHAT_ID, "✅ Bot de trading iniciado y escuchando canales.")
+        except Exception:
+            pass
+
+        # Mantener el loop de Telethon vivo de forma asíncrona
+        await client.run_until_disconnected()
+    finally:
+        services_registry[LOGAN_GOLD_ID] = None
+        journal.close()
 
 
 if __name__ == "__main__":

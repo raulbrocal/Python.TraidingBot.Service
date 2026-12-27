@@ -6,8 +6,6 @@ class TradeAction(Enum):
     BUY = "BUY"
     SELL = "SELL"
     BREAKEVEN = "BREAKEVEN"
-    CANCEL = "CANCEL"
-    ACTIVATE = "ACTIVATE"
     MOVE_SL = "MOVE_SL"
 
 @dataclass

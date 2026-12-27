@@ -9,6 +9,7 @@ class MT5Executor:
         self.account = int(account)
         self.password = password
         self.server = server
+        self.request_handler = None
 
     def connect(self):
         if not mt5.initialize(): 
@@ -24,6 +25,9 @@ class MT5Executor:
         """Retorna la información completa del símbolo (digits, point, spread, etc)."""
         return mt5.symbol_info(symbol)
 
+    def get_account_info(self):
+        return mt5.account_info()
+
     def get_account_balance(self) -> float:
         """Retorna el balance actual de la cuenta."""
         acc = mt5.account_info()
@@ -33,15 +37,31 @@ class MT5Executor:
         """Retorna posiciones activas, filtrables por magic o ticket."""
         if ticket:
             return mt5.positions_get(ticket=ticket)
-        if magic_number:
-            return mt5.positions_get(magic=magic_number)
-        return mt5.positions_get()
+        items = mt5.positions_get()
+        if items is None or magic_number is None:
+            return items
+        return tuple(item for item in items if item.magic == magic_number)
 
     def get_pending_orders(self, magic_number: int = None):
         """Retorna órdenes pendientes (limits/stops), filtrables por magic."""
-        if magic_number:
-            return mt5.orders_get(magic=magic_number)
-        return mt5.orders_get()
+        items = mt5.orders_get()
+        if items is None or magic_number is None:
+            return items
+        return tuple(item for item in items if item.magic == magic_number)
+
+    def _send(self, request):
+        account = self.get_account_info()
+        if (not account or account.login != self.account or account.server != self.server
+                or account.trade_mode != mt5.ACCOUNT_TRADE_MODE_DEMO
+                or account.margin_mode != mt5.ACCOUNT_MARGIN_MODE_RETAIL_HEDGING):
+            logger.error("Bloqueado: se requiere la cuenta demo hedging configurada")
+            return None
+        if self.request_handler is not None:
+            return self.request_handler(request, mt5.order_send)
+        result = mt5.order_send(request)
+        if result is None:
+            logger.error("MT5 sin respuesta: %s", mt5.last_error())
+        return result
 
     def send_order(self, symbol: str, order_type: int, volume: float, price: float, 
                    sl: float, tp: float, magic: int, comment: str, is_market: bool = False):
@@ -67,11 +87,26 @@ class MT5Executor:
             request["type_filling"] = mt5.ORDER_FILLING_IOC
             request["deviation"] = 20
 
-        res = mt5.order_send(request)
+        res = self._send(request)
+        if res is None:
+            return None
         if res.retcode != mt5.TRADE_RETCODE_DONE:
             logger.error(f"❌ Error al enviar orden {comment}: {res.comment} (Retcode: {res.retcode})")
             return None
         return res
+
+    def modify_pending_order(self, order, price: float, sl: float, tp: float) -> bool:
+        request = {
+            "action": mt5.TRADE_ACTION_MODIFY,
+            "order": order.ticket,
+            "price": float(price),
+            "sl": float(sl),
+            "tp": float(tp),
+            "type_time": order.type_time,
+            "expiration": order.time_expiration,
+        }
+        result = self._send(request)
+        return result is not None and result.retcode == mt5.TRADE_RETCODE_DONE
 
     def modify_position_sl(self, ticket: int, new_sl: float):
         """Modifica el Stop Loss de una posición viva."""
@@ -89,8 +124,8 @@ class MT5Executor:
             "tp": pos.tp
         }
         
-        res = mt5.order_send(request)
-        return res.retcode == mt5.TRADE_RETCODE_DONE
+        res = self._send(request)
+        return res is not None and res.retcode == mt5.TRADE_RETCODE_DONE
 
     def modify_position(self, ticket: int, sl: float, tp: float):
         """Modifica el Stop Loss y el Take Profit de una posición viva simultáneamente."""
@@ -108,7 +143,9 @@ class MT5Executor:
             "tp": float(tp)
         }
         
-        res = mt5.order_send(request)
+        res = self._send(request)
+        if res is None:
+            return None
         if res.retcode != mt5.TRADE_RETCODE_DONE:
             logger.error(f"❌ Error al modificar posición {ticket}: {res.comment} (Retcode: {res.retcode})")
             return False
@@ -139,8 +176,8 @@ class MT5Executor:
             "type_filling": mt5.ORDER_FILLING_IOC,
         }
 
-        res = mt5.order_send(request)
-        return res.retcode == mt5.TRADE_RETCODE_DONE
+        res = self._send(request)
+        return res is not None and res.retcode == mt5.TRADE_RETCODE_DONE
 
     def cancel_pending_order(self, ticket: int):
         """Elimina una orden pendiente (Limit/Stop)."""
@@ -148,5 +185,5 @@ class MT5Executor:
             "action": mt5.TRADE_ACTION_REMOVE,
             "order": ticket
         }
-        res = mt5.order_send(request)
-        return res.retcode == mt5.TRADE_RETCODE_DONE
+        res = self._send(request)
+        return res is not None and res.retcode == mt5.TRADE_RETCODE_DONE

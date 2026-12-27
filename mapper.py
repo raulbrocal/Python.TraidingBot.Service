@@ -9,68 +9,7 @@ class BaseMapper(ABC):
         pass
 
 
-class PrimeGoldMapper(BaseMapper):
-    def map_message(self, message: str) -> TradeSignal | None:
-        if not message:
-            return None
-
-        msg_lower = message.lower().strip()
-        
-        # 1. Entrada de pánico (Activa)
-        if msg_lower == "activa" or msg_lower.startswith("activa"):
-            return TradeSignal(action=TradeAction.ACTIVATE, symbol="XAUUSD")
-        
-        # 2. Cancelación
-        cancel_keywords = ["se fue", "anulamos", "buscamos otra"]
-        if any(kw in msg_lower for kw in cancel_keywords):
-            return TradeSignal(action=TradeAction.CANCEL, symbol="XAUUSD")
-
-        # 3. Señal estándar (BUY/SELL LIMIT)
-        action = None
-        if "buy" in msg_lower: action = TradeAction.BUY
-        elif "sell" in msg_lower: action = TradeAction.SELL
-        
-        if not action: 
-            return None
-
-        try:
-            symbol_match = re.search(r'(XAUUSD|GOLD)', msg_lower, re.I)
-            symbol = "XAUUSD"  # Por defecto siempre operamos Oro en estos canales
-            
-            # Extraer rango (ej: 2315 - 2311)
-            entries = re.findall(r'(\d+(?:\.\d+)?)', msg_lower)
-            if len(entries) < 2:
-                return None
-            e1, e2 = float(entries[0]), float(entries[1])
-            
-            # Stop Loss
-            sl_match = re.search(r'sl\s*[:\s]*(\d+(?:\.\d+)?)', msg_lower, re.I)
-            sl = float(sl_match.group(1)) if sl_match else 0.0
-            
-            # Take Profits
-            tps = [float(tp) for tp in re.findall(r'tp\s*[:\s]*(\d+(?:\.\d+)?)', msg_lower, re.I)]
-            
-            return TradeSignal(
-                action=action,
-                symbol=symbol,
-                entry_min=min(e1, e2),
-                entry_max=max(e1, e2),
-                stop_loss=sl,
-                take_profits=tps,
-                raw_message=message
-            )
-        except Exception:
-            return None
-
-
 class LoganGoldMapper(BaseMapper):
-    # Para XAUUSD con este broker, point=0.01 y 1 pip = 10 puntos -> 0.10.
-    # Si tu broker define el pip de otra forma para el oro, cambia esta constante.
-    PIP_SIZE_XAUUSD = 0.10
-    # Cuantos pips se suman/restan al ultimo TP numerico cuando el canal manda
-    # un ultimo TP "abierto" (sin nivel fijo), para tener siempre un numero usable.
-    OPEN_TP_OFFSET_PIPS = 100
-
     BE_EXCEPTION_PHRASES = [
         "en tp1 muevo sl a be",
         "me he equivocado al poner sl en be y lo acabo de poner",
@@ -82,27 +21,13 @@ class LoganGoldMapper(BaseMapper):
 
         msg_lower = message.lower().strip()
 
-        # 1. Gatillo de Entrada Inmediata ("ya")
-        if "ya" in msg_lower and not "be" in msg_lower:
-            if "buy" in msg_lower:
-                return TradeSignal(action=TradeAction.BUY, symbol="XAUUSD", raw_message=message)
-            elif "sell" in msg_lower:
-                return TradeSignal(action=TradeAction.SELL, symbol="XAUUSD", raw_message=message)
+        immediate = re.fullmatch(r"gold\s+(buy|sell)\s+ya[\W_]*", msg_lower)
+        if immediate:
+            return TradeSignal(TradeAction[immediate[1].upper()], "XAUUSD", raw_message=message)
 
-        # 2. Gestión de Breakeven
-        msg_for_be_check = re.sub(r'tp\s+(\d)', r'tp\1', msg_lower)
-        is_be_exception = any(phrase in msg_for_be_check for phrase in self.BE_EXCEPTION_PHRASES)
-
-        be_keywords = ["be", "muevan sl a be", "sl a be"]
-        if not is_be_exception and any(keyword == msg_lower or keyword in msg_lower for keyword in be_keywords):
-            return TradeSignal(action=TradeAction.BREAKEVEN, symbol="XAUUSD", raw_message=message)
-
-        # 3. Procesar Señal Estándar de Parámetros
-        action = None
-        if "buy" in msg_lower: action = TradeAction.BUY
-        elif "sell" in msg_lower: action = TradeAction.SELL
-
-        if action:
+        block = re.match(r"^(?:gold|xauusd)\s+(buy|sell)\b", msg_lower)
+        if block:
+            action = TradeAction[block[1].upper()]
             try:
                 symbol = "XAUUSD"
 
@@ -129,19 +54,17 @@ class LoganGoldMapper(BaseMapper):
                 sl_match = re.search(r'sl\s*[:\s]*(\d+(?:[\.,]\d+)?)', msg_lower, re.I)
                 sl = float(sl_match.group(1).replace(',', '.')) if sl_match else 0.0
 
-                # Take Profits. Soporta "TP 4596", "TP1 4596", "TP 1 4596", "TP1: 4596",
+                if not range_match or not sl:
+                    return None
                 tps = []
-                for line in msg_lower.splitlines():
-                    for chunk in re.split(r'tp', line, flags=re.I)[1:]:
-                        if re.search(r'[a-z]', chunk):
-                            if tps:
-                                offset = self.OPEN_TP_OFFSET_PIPS * self.PIP_SIZE_XAUUSD
-                                synthetic = tps[-1] + offset if action == TradeAction.BUY else tps[-1] - offset
-                                tps.append(round(synthetic, 2))
-                            continue
-                        numbers = re.findall(r'\d+(?:[\.,]\d+)?', chunk)
-                        if numbers:
-                            tps.append(float(numbers[-1].replace(',', '.')))
+                for chunk in re.split(r"\btp", msg_lower)[1:]:
+                    if re.match(r"\s*(?:\d+\s*)?:?\s*abierto\b", chunk):
+                        continue
+                    target = re.match(r"\s*(?:(\d{1,2})\s*[:\s]\s*)?:?\s*(\d{3,}(?:[.,]\d+)?)", chunk)
+                    if not target or (target[1] and int(target[1]) != len(tps) + 1):
+                        tps = []
+                        break
+                    tps.append(float(target[2].replace(',', '.')))
 
                 return TradeSignal(
                     action=action,
@@ -155,8 +78,19 @@ class LoganGoldMapper(BaseMapper):
             except Exception:
                 return None
 
-        # 4. Mover SL dinámico (Soporta comas "a 30,35")
-        move_sl_match = re.search(r"sl\s*(?:a|en)?\s*(\d+(?:[\.,]\d+)?)", msg_lower)
+        normalized = re.sub(r"tp\s+(\d)", r"tp\1", msg_lower)
+        if any(phrase in normalized for phrase in self.BE_EXCEPTION_PHRASES):
+            return None
+        hit = re.match(r"^tp2\b(?:\s+hit\b|\s*[\u2705+]|[\W_]*$)", normalized)
+        be = re.search(r"\b(?:be|b/e|break\s*even)\b", normalized)
+        if be and re.search(r"\b(?:no|sin|si|cuando|luego|despu[e\u00e9]s)\b", normalized[:be.start()]):
+            return None
+        if hit or be:
+            return TradeSignal(TradeAction.BREAKEVEN, "XAUUSD", raw_message=message)
+
+        move_sl_match = re.match(
+            r"(?:(?:movemos|muevo|muevan|mueve|mover|ajustamos|subimos|bajamos)\s+(?:el\s+)?)?"
+            r"sl\b\s*(?:a|en|:)?\s*(\d+(?:[.,]\d+)?)\b", msg_lower)
         if move_sl_match:
             raw_sl = float(move_sl_match.group(1).replace(',', '.'))
             return TradeSignal(

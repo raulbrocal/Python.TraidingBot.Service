@@ -16,6 +16,10 @@ __pycache__/
 *.session-journal
 
 # Bases de datos locales (si usas SQLite)
+/data/
+/backups/
+*.db-*
+*.sqlite3-*
 *.sqlite3
 *.db
 
