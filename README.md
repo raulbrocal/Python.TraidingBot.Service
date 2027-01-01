@@ -39,6 +39,11 @@ El servicio utiliza las variables locales `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`
 
 ## Persistencia y recuperación
 
+En demo EUR, `REFERENCE_CAPITAL=1000` limita el saldo usado para calcular el lote
+inicial al menor entre el saldo de MT5 y 1.000 €. Es el valor predeterminado
+incluso si falta la variable. Se admiten referencias de 200 a 10.000 €.
+El límite de cálculo no simula el margen ni limita las pérdidas de la cuenta.
+
 Cada instalación genera su propia base `data/trading_bot.db` al conectar con MT5. Las migraciones de `database/migrations/` se aplican en orden. La base guarda texto de mensajes y datos de la cuenta en claro. Limita el acceso a la carpeta y a sus copias de seguridad.
 
 Antes de procesar señales, el servicio contrasta la cuenta, los tickets y los comentarios de MT5 con SQLite. Si detecta tickets desconocidos o una operación interrumpida con exposición, detiene el procesamiento. Revisa el registro, las posiciones y las pendientes en demo antes de reanudar. No borres la base para resolver una discrepancia.

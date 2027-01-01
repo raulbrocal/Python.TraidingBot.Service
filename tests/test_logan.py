@@ -168,6 +168,26 @@ class LoganTests(unittest.TestCase):
         self.send("GOLD SELL YA")
         self.assertFalse(self.ex.sent)
 
+    def test_ftmo_reference_does_not_change_balance(self):
+        self.ex.account.balance = 10000
+        self.open_sell()
+        self.assertEqual([o["volume"] for o in self.ex.sent], [.03, .03, .03])
+        self.assertEqual(self.ex.account.balance, 10000)
+
+    def test_reference_cannot_inflate_smaller_balance(self):
+        self.ex.account.balance = 400
+        self.send("GOLD SELL YA")
+        self.assertEqual(self.ex.sent[0]["volume"], .02)
+
+    def test_reference_configuration(self):
+        self.ex.account.balance = 10000
+        self.bot = LoganGoldService(1, LoganGoldMapper(), self.ex, reference_capital=2000)
+        self.send("GOLD SELL YA")
+        self.assertEqual(self.ex.sent[0]["volume"], .04)
+        for value in (0, 10001, float("nan")):
+            with self.assertRaises(ValueError):
+                LoganGoldService(1, LoganGoldMapper(), self.ex, reference_capital=value)
+
     def test_failed_protection(self):
         self.send("GOLD SELL YA")
         self.ex.protect = False

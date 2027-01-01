@@ -33,8 +33,11 @@ def lot_per_leg(balance: float, info) -> float:
 
 
 class LoganGoldService(BaseService):
-    def __init__(self, channel_id: int, mapper, executor):
+    def __init__(self, channel_id: int, mapper, executor, *, reference_capital: float = 1000):
         super().__init__(channel_id, executor)
+        if not 200 <= reference_capital <= 10000:
+            raise ValueError("REFERENCE_CAPITAL debe estar entre 200 y 10000 EUR")
+        self.reference_capital = reference_capital
         self.mapper = mapper
         self.magic_number = 202611
         self.block_sl = None
@@ -138,7 +141,8 @@ class LoganGoldService(BaseService):
             return
         account = self.executor.get_account_info()
         info = self.executor.get_symbol_info(signal.symbol)
-        lot = lot_per_leg(account.balance, info) if account and account.currency == "EUR" else 0
+        capital = min(account.balance, self.reference_capital) if account and account.currency == "EUR" else 0
+        lot = lot_per_leg(capital, info)
         tick = self.executor.get_tick(signal.symbol)
         if not lot or not tick or not 0 < tick.bid <= tick.ask:
             self.logger.error("YA bloqueado: revisar saldo EUR, volumen o cotizacion")

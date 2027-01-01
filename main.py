@@ -55,7 +55,10 @@ executor = MT5Executor(MT5_ACCOUNT, MT5_PASSWORD, MT5_SERVER)
 logan_mapper = LoganGoldMapper()
 
 # 2. Registramos los servicios emparejando el ID del canal con su Servicio correspondiente
-logan_strategy = LoganGoldService(LOGAN_GOLD_ID, logan_mapper, executor)
+logan_strategy = LoganGoldService(
+    LOGAN_GOLD_ID, logan_mapper, executor,
+    reference_capital=float(os.getenv("REFERENCE_CAPITAL", "1000")),
+)
 services_registry = {LOGAN_GOLD_ID: None}
 
 # 3. Inicializamos el cliente de Telegram
