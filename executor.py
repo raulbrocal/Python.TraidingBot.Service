@@ -10,6 +10,10 @@ class MT5Executor:
         self.password = password
         self.server = server
         self.request_handler = None
+        self.entry_allowed = lambda: True
+
+    def shutdown(self):
+        mt5.shutdown()
 
     def connect(self):
         if not mt5.initialize(): 
@@ -56,6 +60,16 @@ class MT5Executor:
                 or account.margin_mode != mt5.ACCOUNT_MARGIN_MODE_RETAIL_HEDGING):
             logger.error("Bloqueado: se requiere la cuenta demo hedging configurada")
             return None
+        if "position" not in request and "order" not in request:
+            if not self.entry_allowed():
+                logger.error("Entrada bloqueada fuera de horario")
+                return None
+            tick = self.get_tick(request["symbol"])
+            if not tick or not abs(time.time() - tick.time) <= 60 or not 0 < tick.bid <= tick.ask:
+                logger.error("Entrada bloqueada sin cotizacion reciente y valida")
+                return None
+            if not self.entry_allowed():
+                return None
         if self.request_handler is not None:
             return self.request_handler(request, mt5.order_send)
         result = mt5.order_send(request)
@@ -129,6 +143,7 @@ class MT5Executor:
 
     def modify_position(self, ticket: int, sl: float, tp: float):
         """Modifica el Stop Loss y el Take Profit de una posición viva simultáneamente."""
+        self.invalid_stops = False
         positions = self.get_positions(ticket=ticket)
         if not positions:
             logger.error(f"❌ No se encontró la posición #{ticket} para modificar SL/TP.")
@@ -146,6 +161,7 @@ class MT5Executor:
         res = self._send(request)
         if res is None:
             return None
+        self.invalid_stops = res.retcode == mt5.TRADE_RETCODE_INVALID_STOPS
         if res.retcode != mt5.TRADE_RETCODE_DONE:
             logger.error(f"❌ Error al modificar posición {ticket}: {res.comment} (Retcode: {res.retcode})")
             return False

@@ -1,0 +1,7 @@
+CREATE TABLE IF NOT EXISTS trading_days(
+    day TEXT PRIMARY KEY, completed INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS closing_events(
+    id INTEGER PRIMARY KEY, day TEXT NOT NULL REFERENCES trading_days(day),
+    ticket INTEGER, action TEXT, status TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP
+);

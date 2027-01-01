@@ -1,5 +1,5 @@
 import os
-import time
+from services.session_hours import Hours, run_session
 import logging
 import asyncio
 
@@ -23,6 +23,8 @@ logger = logging.getLogger("MainOrchestrator")
 
 # Cargar variables del archivo .env
 load_dotenv()
+hours = Hours()
+active_day = None
 
 # --- VALIDACIÓN DE VARIABLES DE ENTORNO ---
 API_ID = os.getenv("TELEGRAM_API_ID")
@@ -52,6 +54,7 @@ LOGAN_GOLD_ID = int(LOGAN_GOLD_ID)
 
 # 1. Instanciamos el executor genérico y el mapper de Logan
 executor = MT5Executor(MT5_ACCOUNT, MT5_PASSWORD, MT5_SERVER)
+executor.entry_allowed = lambda: hours.accepts(active_day)
 logan_mapper = LoganGoldMapper()
 
 # 2. Registramos los servicios emparejando el ID del canal con su Servicio correspondiente
@@ -118,6 +121,8 @@ logging.getLogger().addHandler(TelegramAlertHandler(client, ALERT_CHAT_ID, level
 
 async def delegate_to_service(event, is_edit: bool):
     """Función centralizada para enrutar mensajes nuevos y editados a su servicio."""
+    if not hours.accepts(active_day, event.message.date):
+        return
     chat_id = event.chat_id
     message_text = event.raw_text
 
@@ -153,7 +158,7 @@ async def edited_message_handler(event):
 # --- CONEXIÓN CON REINTENTOS ---
 async def connect_mt5_with_retry(delay_seconds: int = 15):
     attempt = 0
-    while True:
+    while attempt < 3:
         attempt += 1
         logger.info(f"🔌 Conectando a MetaTrader 5 (Servidor: {MT5_SERVER}, intento {attempt})...")
         try:
@@ -163,60 +168,41 @@ async def connect_mt5_with_retry(delay_seconds: int = 15):
         except Exception as e:
             logger.warning(f"⚠️ Excepción conectando a MT5 (intento {attempt}): {e}")
         logger.warning(f"⚠️ Fallo al conectar con MT5 (intento {attempt}). Reintentando en {delay_seconds}s...")
-        await asyncio.sleep(delay_seconds)
-
-
-async def start_telegram_with_retry(delay_seconds: int = 15):
-    attempt = 0
-    while True:
-        attempt += 1
-        try:
-            logger.info(f"📲 Conectando a la API de Telegram y autenticando sesión (intento {attempt})...")
-            await client.start()
-            logger.info("✅ Telegram conectado con éxito. Escuchando canales activos...")
-            return
-        except Exception as e:
-            logger.warning(f"⚠️ Fallo al conectar con Telegram (intento {attempt}): {e}. Reintentando en {delay_seconds}s...")
+        if attempt < 3:
             await asyncio.sleep(delay_seconds)
+    raise RuntimeError("MT5 no disponible")
 
 
-# --- FLUJO PRINCIPAL DE INICIO ---
+async def notify(text):
+    logger.info(text)
+    try:
+        if not client.is_connected():
+            await asyncio.wait_for(client.connect(), 10)
+        await asyncio.wait_for(client.send_message(ALERT_CHAT_ID, text), 10)
+    except Exception:
+        logger.warning("Aviso no entregado. Revisar bot.log")
+
+
+def register(service, day):
+    global active_day
+    active_day = day
+    services_registry[LOGAN_GOLD_ID] = service
+
 
 async def main():
-    logger.info("🚀 Iniciando Sistema de Trading Algorítmico...")
-
-    await connect_mt5_with_retry()
-    journal = Journal(DEFAULT_DB, MT5_SERVER, MT5_ACCOUNT, LOGAN_GOLD_ID, logan_strategy.magic_number)
     try:
-        service = PersistentLogan(logan_strategy, journal)
-        service.reconcile(startup=True)
-        services_registry[LOGAN_GOLD_ID] = service
-        await start_telegram_with_retry()
-
-        # Aviso de arranque -- si esto llega a tus Mensajes Guardados, sabes que
-        # el bot se levantó bien tras el corte de luz (o el reinicio que sea).
+        await connect_mt5_with_retry()
+        journal = Journal(DEFAULT_DB, MT5_SERVER, MT5_ACCOUNT, LOGAN_GOLD_ID, logan_strategy.magic_number)
         try:
-            await client.send_message(ALERT_CHAT_ID, "✅ Bot de trading iniciado y escuchando canales.")
-        except Exception:
-            pass
-
-        # Mantener el loop de Telethon vivo de forma asíncrona
-        await client.run_until_disconnected()
+            return await run_session(PersistentLogan(logan_strategy, journal), hours, client, notify, register)
+        finally:
+            journal.close()
     finally:
-        services_registry[LOGAN_GOLD_ID] = None
-        journal.close()
+        try:
+            await asyncio.wait_for(client.disconnect(), 10)
+        finally:
+            executor.shutdown()
 
 
 if __name__ == "__main__":
-    RESTART_DELAY_SECONDS = 30
-    while True:
-        try:
-            asyncio.run(main())
-            logger.warning(f"⚠️ El bucle principal terminó de forma inesperada. Reiniciando en {RESTART_DELAY_SECONDS}s...")
-        except KeyboardInterrupt:
-            logger.info("🛑 Ejecución del bot detenida manualmente por el usuario.")
-            break
-        except Exception as e:
-            logger.critical(f"❌ Error fatal imprevisto en el bucle principal: {e}", exc_info=True)
-            logger.warning(f"⚠️ Reiniciando en {RESTART_DELAY_SECONDS}s...")
-        time.sleep(RESTART_DELAY_SECONDS)
+    raise SystemExit(0 if asyncio.run(main()) else 1)

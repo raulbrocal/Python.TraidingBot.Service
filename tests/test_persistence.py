@@ -1,4 +1,5 @@
 import sqlite3
+import time
 import subprocess
 import sys
 import tempfile
@@ -22,7 +23,7 @@ class RecoveryTests(unittest.TestCase):
         self.ex = FakeExecutor()
         self.ex.account.server = "sim"
         self.ex.account.login = 123
-        self.ex.tick = Mock(bid=3989, ask=3989.1)
+        self.ex.tick = Mock(bid=3989, ask=3989.1, time=time.time())
         self.journal = None
         self.addCleanup(self.close)
         self.restart()
@@ -51,7 +52,7 @@ class RecoveryTests(unittest.TestCase):
     def test_create_and_reopen(self):
         self.signal()
         self.restart()
-        self.assertEqual(self.db.execute("PRAGMA user_version").fetchone()[0], 2)
+        self.assertEqual(self.db.execute("PRAGMA user_version").fetchone()[0], 3)
         self.assertEqual(self.db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
         self.assertEqual(self.db.execute("PRAGMA foreign_key_check").fetchall(), [])
         self.assertEqual(self.strategy.ya_id, 10)
