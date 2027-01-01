@@ -4,6 +4,12 @@ Servicio Python para interpretar señales de Telegram y gestionar órdenes de XA
 
 ## Pruebas locales
 
+En Windows ejecuta `.\arrancar_bot.bat --check` desde la carpeta del proyecto.
+Utiliza el Python de `venv`, carga las dependencias, ejecuta las pruebas y comprueba
+la presencia de `.env` y `trading_bot_session.session` sin leerlos. No abre conexiones.
+Para el arranque desatendido se requieren ambos archivos. Ejecutar el BAT sin
+argumentos inicia el bot y puede enviar órdenes a la cuenta demo.
+
 Desde la raíz del proyecto, con Python 3.10, ejecuta
 
 ```powershell

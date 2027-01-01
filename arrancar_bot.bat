@@ -1,19 +1,36 @@
 @echo off
-title Servidor Trading Bot - FTMO
-echo ===================================================
-echo   INICIANDO BOT DE TRADING EN ENTORNO VIRTUAL
-echo ===================================================
-echo.
+setlocal
+cd /d "%~dp0" || exit /b 1
+set "PYTHON=%~dp0venv\Scripts\python.exe"
+if not exist "%PYTHON%" (
+    echo [ERROR] Falta venv\Scripts\python.exe. Crea el entorno local de este equipo.
+    exit /b 1
+)
+if /i "%~1"=="--check" goto check
+if not "%~1"=="" exit /b 2
+if not exist ".env" (
+    echo [ERROR] Falta .env local para demo.
+    exit /b 1
+)
+if not exist "trading_bot_session.session" (
+    echo [ERROR] Falta la sesion local de Telegram para el arranque desatendido.
+    exit /b 1
+)
+"%PYTHON%" -B main.py
+exit /b %errorlevel%
 
-:: 1. Ir a la carpeta del proyecto
-cd /d "C:\Users\raul\source\repos\Python.TraidingBot.Service"
-
-:: 2. Activar el entorno virtual nativo
-call venv\Scripts\activate
-
-:: 3. Ejecutar el script principal
-python main.py
-
-:: Si el bot se cae por algún motivo, la ventana no se cerrará sola y verás el error
-echo.
-echo [ALERTA] El bot se ha detenido de forma inesperada.
+:check
+"%PYTHON%" -I -B -c "import sqlite3, dotenv, telethon, MetaTrader5 as mt5; print('SQLite', sqlite3.sqlite_version, 'Telethon', telethon.__version__, 'MT5', mt5.__version__)"
+if errorlevel 1 exit /b 1
+"%PYTHON%" -B -S -m unittest discover -s tests
+if errorlevel 1 exit /b 1
+if not exist ".env" (
+    echo [ERROR] Falta .env local para demo.
+    exit /b 1
+)
+if not exist "trading_bot_session.session" (
+    echo [ERROR] Falta la sesion local de Telegram.
+    exit /b 1
+)
+echo [OK] Comprobaciones locales. No se han validado credenciales, cuenta ni conexiones.
+exit /b 0
