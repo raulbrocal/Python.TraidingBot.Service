@@ -2,6 +2,7 @@
 setlocal
 cd /d "%~dp0" || exit /b 1
 set "PYTHON=%~dp0venv\Scripts\python.exe"
+if exist "%~dp0.venv\Scripts\python.exe" set "PYTHON=%~dp0.venv\Scripts\python.exe"
 if not exist "%PYTHON%" (
     echo [ERROR] Falta venv\Scripts\python.exe. Crea el entorno local de este equipo.
     exit /b 1

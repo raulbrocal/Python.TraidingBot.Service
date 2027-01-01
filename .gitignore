@@ -17,6 +17,10 @@ __pycache__/
 
 # Bases de datos locales (si usas SQLite)
 /data/
+/.venv/
+/bot.log*
+.env.*
+!.env.example
 /backups/
 *.db-*
 *.sqlite3-*

@@ -4,8 +4,21 @@ Servicio Python para interpretar señales de Telegram y gestionar órdenes de XA
 
 ## Pruebas locales
 
+En un equipo nuevo con Python 3.10 de 64 bits, crea un entorno propio con
+`py -3.10 -m venv .venv` e instala las dependencias con
+`.\.venv\Scripts\python.exe -m pip install -r requirements.txt`.
+El BAT da prioridad a `.venv` frente al antiguo `venv`.
+
+En una carpeta nueva, copia `.env.example` a `.env` sin reemplazar archivos
+existentes. Configura los datos de Telegram localmente y ejecuta
+`.\.venv\Scripts\python.exe -I -B setup_telegram.py` en la terminal del servidor.
+El asistente solicita el código de Telegram y, si procede, el segundo factor.
+No inicia MT5 ni envía mensajes a los chats. Si queda un archivo
+`login_pending.session`, comprueba las sesiones activas en Telegram antes de
+reintentar. No compartas archivos de sesión. Usa solo credenciales demo en MT5.
+
 En Windows ejecuta `.\arrancar_bot.bat --check` desde la carpeta del proyecto.
-Utiliza el Python de `venv`, carga las dependencias, ejecuta las pruebas y comprueba
+Utiliza el Python del entorno local, carga las dependencias, ejecuta las pruebas y comprueba
 la presencia de `.env` y `trading_bot_session.session` sin leerlos. No abre conexiones.
 Para el arranque desatendido se requieren ambos archivos. Ejecutar el BAT sin
 argumentos inicia el bot y puede enviar órdenes a la cuenta demo.
